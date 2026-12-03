@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "cinereplay",
+  "version": "${version}",
+  "name": "CineReplay",
+  "description": "Запись и просмотр реплеев (как ReplayMod / Flashback) для Fabric 1.21.11: запись серверов и одиночной игры, голос Simple Voice Chat, свободная камера, ключевые кадры, рендер видео через ffmpeg.",
+  "authors": ["Alisher Bexeitov"],
+  "license": "MIT",
+  "icon": "assets/cinereplay/icon.png",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["ru.pechenkanow.cinereplay.CineReplay"],
+    "voicechat": ["ru.pechenkanow.cinereplay.voice.CineVoicePlugin"]
+  },
+  "mixins": ["cinereplay.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.17.0",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  },
+  "suggests": {
+    "voicechat": "*"
+  }
+}

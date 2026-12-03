@@ -1,0 +1,26 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "ru.pechenkanow.cinereplay.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "ConnectionMixin",
+    "MinecraftAccessor",
+    "MinecraftMixin",
+    "LocalPlayerMixin",
+    "ClientLevelMixin",
+    "GameRendererMixin",
+    "CameraMixin",
+    "DeltaTrackerTimerMixin",
+    "SoundBufferLibraryMixin",
+    "TickRateManagerMixin",
+    "EntityRendererMixin",
+    "ConnectScreenMixin",
+    "EntityRenderDispatcherMixin",
+    "ParticleEngineMixin",
+    "FramerateLimitTrackerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
