@@ -157,7 +157,7 @@ public final class ReplayHud {
         else mode = "камера: свободная";
         String left = state + " " + TimeFmt.formatPrecise(h.time()) + " / " + TimeFmt.format(h.duration()) + "   " + speed + "   " + mode;
         g.drawString(font, left, x1, barY - 12, 0xFFFFFFFF, true);
-        String right = h.meta().serverName + (h.voice().hasVoice() ? "  [голос]" : "");
+        String right = ru.pechenkanow.cinereplay.replay.ReplayLibrary.displayServer(h.file().path(), h.meta()) + (h.voice().hasVoice() ? "  [голос]" : "");
         g.drawString(font, right, x2 - font.width(right), barY - 12, 0xFFAAAAAA, true);
 
         if (!editor && visible) {

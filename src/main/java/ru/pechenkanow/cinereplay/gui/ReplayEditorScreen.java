@@ -659,7 +659,7 @@ public class ReplayEditorScreen extends Screen {
         // Строка времени
         String timeStr = TimeFmt.formatPrecise(scrubbing() ? scrubTime : h.time()) + " / " + TimeFmt.format(h.duration());
         g.drawString(font, timeStr, 6, pt + 3, 0xFFFFFFFF, false);
-        String info = h.meta().serverName + (h.voice().hasVoice() ? "  •  голос" : "")
+        String info = ru.pechenkanow.cinereplay.replay.ReplayLibrary.displayServer(h.file().path(), h.meta()) + (h.voice().hasVoice() ? "  •  голос" : "")
                 + "  •  кадров: " + h.path().size() + "  •  " + h.camera().mode().title;
         g.drawString(font, info, Math.min(width - font.width(info) - 6, 140), pt + 3, 0xFF9A9AA8, false);
 
