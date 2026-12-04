@@ -570,7 +570,11 @@ public class ReplayEditorScreen extends Screen {
         ReplayHandler h = h();
         h.setPaused(true);
         h.seek(k.timeMs);
-        h.camera().teleport(k.x, k.y, k.z, k.yaw, k.pitch);
+        h.snapNow();
+        // У привязанного кадра x/y/z - смещение от цели, а не координаты
+        var wp = CameraPath.worldPos(k, 1f);
+        float[] rot = CameraPath.worldRot(k, wp, 1f);
+        h.camera().teleport(wp.x, wp.y, wp.z, rot[0], rot[1]);
         h.camera().setRoll(k.roll);
         h.camera().setFov(k.fov);
         sliders.forEach(CineSlider::refresh);
@@ -894,11 +898,12 @@ public class ReplayEditorScreen extends Screen {
         items.add(new MenuItem("Взять позицию из камеры", () -> {
             var p = minecraft.player;
             if (p == null) return;
-            k.x = p.getX();
-            k.y = p.getY();
-            k.z = p.getZ();
+            h.path().pushUndo();
+            CameraPath.setWorldPos(k, p.getX(), p.getY(), p.getZ());
             k.yaw = p.getYRot();
             k.pitch = p.getXRot();
+            // "как смотрю" - значит без принудительного взгляда на цель (если кадр не привязан к ней)
+            if (!k.attached) k.lookAt = null;
             k.roll = h.camera().roll();
             k.fov = h.camera().effectiveFov();
             h.path().save(h.file().path());
@@ -922,12 +927,7 @@ public class ReplayEditorScreen extends Screen {
                     k.y = wp.y;
                     k.z = wp.z;
                 } else {
-                    var tp = tgt.position();
-                    k.lookAt = tgt.getUUID().toString();
-                    k.attached = true;
-                    k.x -= tp.x;
-                    k.y -= tp.y;
-                    k.z -= tp.z;
+                    CameraPath.attach(k, tgt);
                 }
                 h.path().save(h.file().path());
             }));

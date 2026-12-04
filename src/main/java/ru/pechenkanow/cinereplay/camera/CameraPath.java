@@ -221,7 +221,10 @@ public class CameraPath {
         long now = System.nanoTime();
         if (ref != null) {
             Entity e = ref.entity;
-            if (e != null && !e.isRemoved() && e.level() == mc.level) return e;
+            if (e != null && !e.isRemoved() && e.level() == mc.level) {
+                LAST_POS.put(uuid, e.position());
+                return e;
+            }
             if (e == null && now - ref.at < 250_000_000L && ref.level == mc.level) return null; // недавно не нашли
         }
         Entity found = null;
@@ -239,6 +242,7 @@ public class CameraPath {
         } catch (IllegalArgumentException ignored) {
         }
         if (ENTITY_CACHE.size() > 256) ENTITY_CACHE.clear();
+        if (found != null) LAST_POS.put(uuid, found.position());
         ENTITY_CACHE.put(uuid, new EntityRef(found, now, mc.level));
         return found;
     }
@@ -247,6 +251,45 @@ public class CameraPath {
     }
 
     private static final java.util.Map<String, EntityRef> ENTITY_CACHE = new java.util.HashMap<>();
+    /** Последняя известная позиция цели (если она пропала из мира). */
+    private static final java.util.Map<String, Vec3> LAST_POS = new java.util.HashMap<>();
+
+    /** Сделать кадр привязанным к цели: позиция -> смещение от цели. */
+    public static void attach(CameraKeyframe k, Entity target) {
+        Vec3 tp = target.position();
+        k.lookAt = target.getUUID().toString();
+        k.attached = true;
+        k.anchorX = tp.x;
+        k.anchorY = tp.y;
+        k.anchorZ = tp.z;
+        k.hasAnchor = true;
+        k.x -= tp.x;
+        k.y -= tp.y;
+        k.z -= tp.z;
+    }
+
+    /** Записать в кадр мировую позицию с учётом привязки (для привязанного - как смещение от цели сейчас). */
+    public static void setWorldPos(CameraKeyframe k, double x, double y, double z) {
+        if (k.attached && k.lookAt != null) {
+            Entity e = findEntity(k.lookAt);
+            Vec3 tp = e != null ? e.position() : LAST_POS.containsKey(k.lookAt) ? LAST_POS.get(k.lookAt)
+                    : k.hasAnchor ? new Vec3(k.anchorX, k.anchorY, k.anchorZ) : null;
+            if (tp != null) {
+                k.x = x - tp.x;
+                k.y = y - tp.y;
+                k.z = z - tp.z;
+                k.anchorX = tp.x;
+                k.anchorY = tp.y;
+                k.anchorZ = tp.z;
+                k.hasAnchor = true;
+                return;
+            }
+            k.attached = false; // цели нет вообще - делаем кадр обычным
+        }
+        k.x = x;
+        k.y = y;
+        k.z = z;
+    }
 
     /** Отпечаток траектории: меняется при любом изменении кадров (для кэша отрисовки). */
     public long fingerprint() {
@@ -275,6 +318,11 @@ public class CameraPath {
         if (k.attached && k.lookAt != null) {
             Entity e = findEntity(k.lookAt);
             if (e != null) return e.getPosition(partial).add(k.x, k.y, k.z);
+            // Цель не загружена (далеко / ещё не появилась): иначе смещение стало бы координатами
+            // и камера улетела бы к 0,0,0
+            Vec3 last = LAST_POS.get(k.lookAt);
+            if (last != null) return last.add(k.x, k.y, k.z);
+            if (k.hasAnchor) return new Vec3(k.anchorX + k.x, k.anchorY + k.y, k.anchorZ + k.z);
         }
         return new Vec3(k.x, k.y, k.z);
     }

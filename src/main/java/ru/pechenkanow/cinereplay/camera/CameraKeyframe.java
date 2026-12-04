@@ -19,6 +19,9 @@ public class CameraKeyframe {
     public String lookAt;
     /** Позиция задана относительно цели lookAt (камера "едет" вместе с целью). */
     public boolean attached;
+    /** Где была цель, когда кадр привязали (на случай, если цель потом не найдётся). */
+    public double anchorX, anchorY, anchorZ;
+    public boolean hasAnchor;
 
     public enum Ease {
         SMOOTH("Плавно"),
@@ -100,6 +103,10 @@ public class CameraKeyframe {
         k.by2 = by2;
         k.lookAt = lookAt;
         k.attached = attached;
+        k.anchorX = anchorX;
+        k.anchorY = anchorY;
+        k.anchorZ = anchorZ;
+        k.hasAnchor = hasAnchor;
         return k;
     }
 }

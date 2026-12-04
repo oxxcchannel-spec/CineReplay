@@ -332,6 +332,38 @@ public final class ReplayHandler {
     }
 
     private boolean sawResourcePack;
+    /** Сколько тиков после перемотки ставить сущности сразу на место (на паузе они не двигаются сами). */
+    private int snapAfterSeek;
+
+    /**
+     * После перемотки сущности получают новые координаты как "плавный переход", который выполняется
+     * только в тиках сущностей. На паузе тики стоят - поэтому раньше игроки появлялись на новом месте
+     * только после снятия паузы. Ставим всех сразу в конечную точку.
+     */
+    /** Сразу поставить сущности на места после перемотки. */
+    public void snapNow() {
+        snapEntities(Minecraft.getInstance());
+    }
+
+    private void snapEntities(Minecraft mc) {
+        if (mc.level == null) return;
+        for (Entity e : mc.level.entitiesForRendering()) {
+            if (e == mc.player) continue;
+            try {
+                var ih = e.getInterpolation();
+                if (ih != null && ih.hasActiveInterpolation()) {
+                    e.snapTo(ih.position(), ih.yRot(), ih.xRot());
+                    ih.cancel();
+                }
+                if (e instanceof net.minecraft.world.entity.LivingEntity le) {
+                    le.yHeadRotO = le.yHeadRot;
+                    le.yBodyRotO = le.yBodyRot;
+                }
+                e.setOldPosAndRot();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
     private long loadingScreenSince;
 
     void onResourcePack() {
@@ -413,6 +445,10 @@ public final class ReplayHandler {
             }
         }
         processUntil(currentTime);
+        if (snapAfterSeek > 0) {
+            snapEntities(mc);
+            snapAfterSeek--;
+        }
 
         // Повтор отрезка In..Out
         if (path.loop && path.hasRange() && !rendering && !paused && !pathPlayback && currentTime >= path.outPoint) {
@@ -662,6 +698,7 @@ public final class ReplayHandler {
      * Вперёд - быстрая промотка; назад - со снимка мира без переподключения.
      */
     public void seek(long t) {
+        snapAfterSeek = 3;
         t = Math.max(0, Math.min(t, duration()));
         Minecraft mc = Minecraft.getInstance();
         if (connection == null) return;
@@ -678,11 +715,13 @@ public final class ReplayHandler {
             }
             currentTime = t;
             voice.seek(t);
+            snapEntities(mc);
             return;
         }
         if (useSnapshot) {
             try {
                 restoreSnapshot(snap, t);
+                snapEntities(mc);
                 return;
             } catch (Throwable e) {
                 CineReplay.LOGGER.error("Не удалось перемотать со снимка, перезапускаю реплей", e);
@@ -769,6 +808,7 @@ public final class ReplayHandler {
 
     /** Старый способ: переподключиться и промотать с начала (если снимков ещё нет). */
     private void fullRestart(long t) {
+        snapAfterSeek = 60;
         Minecraft mc = Minecraft.getInstance();
         double cx = camera.x(), cy = camera.y(), cz = camera.z();
         float yaw = mc.player != null ? mc.player.getYRot() : 0, pitch = mc.player != null ? mc.player.getXRot() : 0;
