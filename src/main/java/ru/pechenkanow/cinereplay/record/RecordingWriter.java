@@ -136,6 +136,17 @@ public class RecordingWriter {
      * Восстанавливает записи, которые не были завершены (игра упала / закрылась во время записи).
      */
     public static void recoverUnfinished() {
+        // Недописанные архивы (.part) остаются, если игру закрыли во время упаковки. При запуске упаковка
+        // ещё не идёт, значит все .part - мусор (данные всё равно лежат во временной папке и восстановятся ниже).
+        try (Stream<Path> s = Files.list(ReplayFormat.replaysDir())) {
+            for (Path p : s.filter(f -> f.getFileName().toString().endsWith(".part")).toList()) {
+                long mb = Files.size(p) >> 20;
+                Files.deleteIfExists(p);
+                CineReplay.LOGGER.info("Удалён недописанный файл {} ({} МБ)", p.getFileName(), mb);
+            }
+        } catch (IOException e) {
+            CineReplay.LOGGER.warn("Не удалось убрать .part файлы", e);
+        }
         Path tmp = ReplayFormat.recordingTempDir();
         try (Stream<Path> s = Files.list(tmp)) {
             for (Path dir : s.toList()) {

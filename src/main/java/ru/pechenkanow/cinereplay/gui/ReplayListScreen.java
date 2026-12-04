@@ -14,6 +14,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
 import net.minecraft.util.Util;
+import ru.pechenkanow.cinereplay.camera.CameraPath;
 import ru.pechenkanow.cinereplay.format.ReplayFormat;
 import ru.pechenkanow.cinereplay.format.ReplayMeta;
 import ru.pechenkanow.cinereplay.record.Recorder;
@@ -31,18 +32,19 @@ import java.util.*;
 import java.util.stream.Stream;
 
 /**
- * Библиотека реплеев: обложки, понятные названия (сервер + дата), группировка по дням,
- * поиск, сортировка, фильтр по серверу, избранное, заметки, переименование.
+ * Библиотека реплеев: обложки, понятные названия (сервер + время), группировка по дням или серверам,
+ * поиск, сортировка, фильтр, избранное, заметки, переименование, мультивыбор, корзина, очистка мусора.
  */
 public class ReplayListScreen extends Screen {
     private static final int ROW_H = 42;
     private static final int HEADER_H = 16;
-    private static final String[] SORTS = {"Сначала новые", "Сначала старые", "Самые длинные", "Самые большие", "По названию"};
+    private static final String[] SORTS = {"Сначала новые", "Сначала старые", "По серверу", "Самые длинные", "Самые большие", "По названию"};
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMMM yyyy, EEEE", Locale.of("ru"));
     private static final DateTimeFormatter HM = DateTimeFormatter.ofPattern("HH:mm");
     private static final DateTimeFormatter FULL = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
+    /** Реплеи короче этого считаются мусором при очистке. */
+    private static final long SHORT_MS = 15_000;
 
-    /** Один реплей. */
     private static final class Item {
         Path path;
         ReplayMeta meta;
@@ -55,28 +57,37 @@ public class ReplayListScreen extends Screen {
         long when;
     }
 
-    /** Строка списка: заголовок дня или реплей. */
     private record Row(String header, Item item) {
     }
 
     private static int sortMode = 0;
     private static String serverFilter = null;
     private static boolean favOnly = false;
+    private static boolean trashView = false;
     private static String lastSearch = "";
 
     private final Screen parent;
     private final List<Item> all = new ArrayList<>();
     private final List<Row> rows = new ArrayList<>();
     private final List<String> servers = new ArrayList<>();
+    /** Отмеченные (Ctrl/Shift + клик). */
+    private final Set<Path> marked = new LinkedHashSet<>();
     private Item selected;
     private double scroll;
     private long totalSize;
+    private int trashCount;
+    private long trashSize;
 
     private EditBox search, noteBox, renameBox;
-    private Button sortBtn, serverBtn, favBtn;
-    private Button playBtn, renameBtn, starBtn, deleteBtn, resumeBtn;
-    private long resumeAt;
+    private Button playBtn, resumeBtn, renameBtn, starBtn, deleteBtn;
     private boolean renaming;
+    private long resumeAt;
+
+    /** Строка состояния внизу (ошибка / подсказка). */
+    private String status = "";
+    private int statusColor = 0xFFFFFFFF;
+    private long statusUntil;
+    private List<Path> undoTrash = List.of();
 
     public ReplayListScreen(Screen parent) {
         super(Component.literal("Мои реплеи"));
@@ -85,36 +96,58 @@ public class ReplayListScreen extends Screen {
 
     // ------------------------------------------------------------------ данные
 
+    private Path dir() {
+        return trashView ? ReplayLibrary.trashDir() : ReplayFormat.replaysDir();
+    }
+
+    private static List<Path> listCrp(Path dir) {
+        try (Stream<Path> s = Files.list(dir)) {
+            return s.filter(f -> f.getFileName().toString().endsWith(ReplayFormat.EXTENSION)).toList();
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
     private void reload() {
         all.clear();
         totalSize = 0;
         Set<String> srv = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-        try (Stream<Path> s = Files.list(ReplayFormat.replaysDir())) {
-            for (Path p : s.filter(f -> f.getFileName().toString().endsWith(ReplayFormat.EXTENSION)).toList()) {
-                Item it = new Item();
-                it.path = p;
+        for (Path p : listCrp(dir())) {
+            Item it = new Item();
+            it.path = p;
+            try {
+                it.size = Files.size(p);
+            } catch (Exception ignored) {
+            }
+            totalSize += it.size;
+            String[] err = new String[1];
+            it.meta = ReplayLibrary.meta(p, err);
+            it.error = err[0];
+            it.info = ReplayLibrary.info(p);
+            it.server = it.meta == null ? "?" : ReplayLibrary.displayServer(p, it.meta);
+            it.when = it.meta != null && it.meta.startedAt > 0 ? it.meta.startedAt : lastModified(p);
+            it.day = Instant.ofEpochMilli(it.when).atZone(ZoneId.systemDefault()).toLocalDate();
+            it.title = !it.info.title.isEmpty() ? it.info.title : autoTitle(it);
+            srv.add(it.server);
+            all.add(it);
+        }
+        if (!trashView) {
+            List<Path> trash = listCrp(ReplayLibrary.trashDir());
+            trashCount = trash.size();
+            trashSize = 0;
+            for (Path p : trash) {
                 try {
-                    it.size = Files.size(p);
+                    trashSize += Files.size(p);
                 } catch (Exception ignored) {
                 }
-                totalSize += it.size;
-                String[] err = new String[1];
-                it.meta = ReplayLibrary.meta(p, err);
-                it.error = err[0];
-                it.info = ReplayLibrary.info(p);
-                it.server = it.meta == null ? "?" : Recorder.serverLabel(it.meta);
-                if (it.meta != null && "сервер".equals(it.server)) it.server = "неизвестный сервер";
-                it.when = it.meta != null && it.meta.startedAt > 0 ? it.meta.startedAt : lastModified(p);
-                it.day = Instant.ofEpochMilli(it.when).atZone(ZoneId.systemDefault()).toLocalDate();
-                it.title = !it.info.title.isEmpty() ? it.info.title : autoTitle(it);
-                srv.add(it.server);
-                all.add(it);
             }
-        } catch (Exception ignored) {
         }
         servers.clear();
         servers.addAll(srv);
         if (serverFilter != null && !servers.contains(serverFilter)) serverFilter = null;
+        Set<Path> exist = new HashSet<>();
+        for (Item it : all) exist.add(it.path);
+        marked.retainAll(exist);
         if (selected != null) {
             Path sp = selected.path;
             selected = all.stream().filter(i -> i.path.equals(sp)).findFirst().orElse(null);
@@ -130,7 +163,6 @@ public class ReplayListScreen extends Screen {
         }
     }
 
-    /** Название по умолчанию: "Сервер — 21:05". */
     private static String autoTitle(Item it) {
         String time = Instant.ofEpochMilli(it.when).atZone(ZoneId.systemDefault()).format(HM);
         return it.server + " — " + time;
@@ -141,7 +173,7 @@ public class ReplayListScreen extends Screen {
         String q = search == null ? lastSearch : search.getValue().trim().toLowerCase(Locale.ROOT);
         List<Item> list = new ArrayList<>();
         for (Item it : all) {
-            if (favOnly && !it.info.favorite) continue;
+            if (!trashView && favOnly && !it.info.favorite) continue;
             if (serverFilter != null && !serverFilter.equalsIgnoreCase(it.server)) continue;
             if (!q.isEmpty()) {
                 String hay = (it.title + " " + it.server + " " + it.path.getFileName() + " " + it.info.note + " "
@@ -150,20 +182,23 @@ public class ReplayListScreen extends Screen {
             }
             list.add(it);
         }
+        Comparator<Item> newest = Comparator.comparingLong((Item i) -> i.when).reversed();
         Comparator<Item> c = switch (sortMode) {
             case 1 -> Comparator.comparingLong(i -> i.when);
-            case 2 -> Comparator.comparingLong((Item i) -> i.meta == null ? 0 : i.meta.durationMs).reversed();
-            case 3 -> Comparator.comparingLong((Item i) -> i.size).reversed();
-            case 4 -> Comparator.comparing((Item i) -> i.title, String.CASE_INSENSITIVE_ORDER);
-            default -> Comparator.comparingLong((Item i) -> i.when).reversed();
+            case 2 -> Comparator.comparing((Item i) -> i.server, String.CASE_INSENSITIVE_ORDER).thenComparing(newest);
+            case 3 -> Comparator.comparingLong((Item i) -> i.meta == null ? 0 : i.meta.durationMs).reversed();
+            case 4 -> Comparator.comparingLong((Item i) -> i.size).reversed();
+            case 5 -> Comparator.comparing((Item i) -> i.title, String.CASE_INSENSITIVE_ORDER);
+            default -> newest;
         };
-        list.sort(Comparator.comparing((Item i) -> !i.info.favorite || sortMode > 1 ? 1 : 0).thenComparing(c));
-        boolean groupByDay = sortMode <= 1;
+        boolean favFirst = !trashView && sortMode <= 1;
+        list.sort(Comparator.comparing((Item i) -> favFirst && i.info.favorite ? 0 : 1).thenComparing(c));
         LocalDate lastDay = null;
+        String lastServer = null;
         boolean favHeader = false;
         for (Item it : list) {
-            if (groupByDay) {
-                if (it.info.favorite && !favOnly) {
+            if (sortMode <= 1) {
+                if (favFirst && it.info.favorite && !favOnly) {
                     if (!favHeader) {
                         rows.add(new Row("★ Избранное", null));
                         favHeader = true;
@@ -172,6 +207,10 @@ public class ReplayListScreen extends Screen {
                     rows.add(new Row(dayTitle(it.day), null));
                     lastDay = it.day;
                 }
+            } else if (sortMode == 2 && !it.server.equalsIgnoreCase(lastServer)) {
+                long n = list.stream().filter(o -> o.server.equalsIgnoreCase(it.server)).count();
+                rows.add(new Row(it.server + "  §7(" + n + ")", null));
+                lastServer = it.server;
             }
             rows.add(new Row(null, it));
         }
@@ -182,6 +221,11 @@ public class ReplayListScreen extends Screen {
         if (d.equals(today)) return "Сегодня";
         if (d.equals(today.minusDays(1))) return "Вчера";
         return d.format(DAY);
+    }
+
+    private List<Item> targets() {
+        if (!marked.isEmpty()) return all.stream().filter(i -> marked.contains(i.path)).toList();
+        return selected == null ? List.of() : List.of(selected);
     }
 
     // ------------------------------------------------------------------ разметка
@@ -203,18 +247,24 @@ public class ReplayListScreen extends Screen {
     }
 
     private int listBottom() {
-        return height - 30;
+        return height - 44;
     }
 
     private int detX() {
         return width - 228;
     }
 
+    private Button btn(String text, int x, int y, int w, String tip, Button.OnPress press) {
+        Button b = Button.builder(Component.literal(text), press).bounds(x, y, w, 20).build();
+        if (tip != null) b.setTooltip(Tooltip.create(Component.literal(tip)));
+        return addRenderableWidget(b);
+    }
+
     @Override
     protected void init() {
         int x1 = listX1(), x2 = listX2();
         int fw = x2 - x1;
-        int btnW = Math.min(110, (fw - 160) / 3);
+        int btnW = Math.max(60, Math.min(104, (fw - 150) / 3));
         search = new EditBox(font, x1, 28, fw - btnW * 3 - 12, 18, Component.literal("search"));
         search.setHint(Component.literal("Поиск: сервер, название, игрок, заметка…"));
         search.setValue(lastSearch);
@@ -225,34 +275,46 @@ public class ReplayListScreen extends Screen {
         });
         addRenderableWidget(search);
         int bx = x2 - btnW * 3 - 8;
-        sortBtn = addRenderableWidget(Button.builder(Component.literal(SORTS[sortMode]), b -> {
+        btn(SORTS[sortMode], bx, 27, btnW, "Сортировка и группировка", b -> {
             sortMode = (sortMode + 1) % SORTS.length;
             b.setMessage(Component.literal(SORTS[sortMode]));
             rebuildRows();
-        }).bounds(bx, 27, btnW, 20).build());
-        serverBtn = addRenderableWidget(Button.builder(Component.literal(serverText()), b -> {
+        });
+        btn(serverText(), bx + btnW + 4, 27, btnW, "Показать реплеи только с одного сервера (по кругу)", b -> {
             if (servers.isEmpty()) return;
             int i = serverFilter == null ? -1 : servers.indexOf(serverFilter);
             serverFilter = i + 1 >= servers.size() ? null : servers.get(i + 1);
             b.setMessage(Component.literal(serverText()));
             scroll = 0;
             rebuildRows();
-        }).bounds(bx + btnW + 4, 27, btnW, 20).build());
-        serverBtn.setTooltip(Tooltip.create(Component.literal("Показать реплеи только с одного сервера (по кругу)")));
-        favBtn = addRenderableWidget(Button.builder(Component.literal(favText()), b -> {
-            favOnly = !favOnly;
-            b.setMessage(Component.literal(favText()));
-            scroll = 0;
-            rebuildRows();
-        }).bounds(bx + (btnW + 4) * 2, 27, btnW, 20).build());
+        });
+        if (trashView) {
+            btn("← К реплеям", bx + (btnW + 4) * 2, 27, btnW, null, b -> switchTrash(false));
+        } else {
+            btn(favText(), bx + (btnW + 4) * 2, 27, btnW, "Только избранные", b -> {
+                favOnly = !favOnly;
+                b.setMessage(Component.literal(favText()));
+                scroll = 0;
+                rebuildRows();
+            });
+        }
 
         // Нижняя панель
         int by = height - 24;
-        addRenderableWidget(Button.builder(Component.literal("Открыть папку"), b -> Util.getPlatform().openPath(ReplayFormat.replaysDir()))
-                .bounds(8, by, 100, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("Настройки"), b -> minecraft.setScreen(new CineConfigScreen(this)))
-                .bounds(112, by, 90, 20).build());
-        addRenderableWidget(Button.builder(Component.translatable("gui.back"), b -> onClose()).bounds(width - 98, by, 90, 20).build());
+        int x = 8;
+        btn("Папка", x, by, 56, "Открыть папку с реплеями", b -> Util.getPlatform().openPath(dir()));
+        x += 60;
+        if (!trashView) {
+            btn("🗑 Корзина", x, by, 78, "Удалённые реплеи. Можно вернуть; старше 30 дней удаляются сами", b -> switchTrash(true));
+            x += 82;
+            btn("🧹 Очистка", x, by, 74, "Найти короткие (меньше 15 с) и повреждённые реплеи и убрать их в корзину", b -> cleanup());
+            x += 78;
+        } else {
+            btn("Очистить корзину", x, by, 110, "Удалить всё из корзины навсегда", b -> emptyTrash());
+            x += 114;
+        }
+        btn("Настройки", x, by, 70, null, b -> minecraft.setScreen(new CineConfigScreen(this)));
+        btn(Component.translatable("gui.back").getString(), width - 78, by, 70, null, b -> onClose());
 
         if (details()) {
             int dx = detX(), dw = 220;
@@ -262,105 +324,147 @@ public class ReplayListScreen extends Screen {
             noteBox.setHint(Component.literal("Заметка (Enter - сохранить)"));
             addRenderableWidget(noteBox);
             y += 24;
-            playBtn = addRenderableWidget(Button.builder(Component.literal("▶  Смотреть"), b -> play()).bounds(dx, y, dw - 84, 20).build());
-            resumeBtn = addRenderableWidget(Button.builder(Component.literal("Продолжить"), b -> {
-                if (selected != null && selected.meta != null) ReplayHandler.start(selected.path, resumeAt);
-            }).bounds(dx + dw - 80, y, 80, 20).build());
-            y += 24;
             int hw = (dw - 4) / 2;
-            renameBtn = addRenderableWidget(Button.builder(Component.literal("Переименовать"), b -> startRename()).bounds(dx, y, hw, 20).build());
-            renameBtn.setTooltip(Tooltip.create(Component.literal("Название в списке и имя файла (F2)")));
-            starBtn = addRenderableWidget(Button.builder(Component.literal("☆ В избранное"), b -> toggleFav()).bounds(dx + hw + 4, y, hw, 20).build());
-            y += 24;
-            deleteBtn = addRenderableWidget(Button.builder(Component.literal("Удалить"), b -> delete()).bounds(dx, y, hw, 20).build());
-            addRenderableWidget(Button.builder(Component.literal("Убрать обложку"), b -> {
-                if (selected == null) return;
-                try {
-                    Files.deleteIfExists(ReplayLibrary.thumbPath(selected.path));
-                } catch (Exception ignored) {
-                }
-                ReplayLibrary.releaseThumb(selected.path);
-            }).bounds(dx + hw + 4, y, hw, 20).build()).setTooltip(Tooltip.create(Component.literal(
-                    "Вернуть обложку из записи. Свою обложку можно сделать в реплее клавишей N")));
+            if (trashView) {
+                playBtn = btn("↩ Вернуть из корзины", dx, y, dw, null, b -> restore());
+                y += 24;
+                deleteBtn = btn("Удалить навсегда", dx, y, dw, "Delete", b -> deleteForever());
+            } else {
+                playBtn = btn("▶  Смотреть", dx, y, dw - 84, "Enter или двойной клик", b -> play());
+                resumeBtn = btn("Продолжить", dx + dw - 80, y, 80, null, b -> {
+                    if (selected != null && selected.meta != null) ReplayHandler.start(selected.path, resumeAt);
+                });
+                y += 24;
+                renameBtn = btn("Переименовать", dx, y, hw, "Название в списке и имя файла (F2)", b -> startRename());
+                starBtn = btn("☆ В избранное", dx + hw + 4, y, hw, null, b -> toggleFav());
+                y += 24;
+                deleteBtn = btn("В корзину", dx, y, hw, "Delete. Навсегда - Shift+Delete", b -> trashSelected());
+                btn("Убрать обложку", dx + hw + 4, y, hw, "Вернуть обложку из записи. Свою обложку можно сделать в реплее клавишей N", b -> {
+                    if (selected == null) return;
+                    try {
+                        Files.deleteIfExists(ReplayLibrary.thumbPath(selected.path));
+                    } catch (Exception ignored) {
+                    }
+                    ReplayLibrary.releaseThumb(selected.path);
+                });
+            }
             renameBox = new EditBox(font, dx, listTop() + 132 + 104 - 24, dw, 18, Component.literal("rename"));
             renameBox.setMaxLength(90);
             renameBox.visible = false;
             addRenderableWidget(renameBox);
         } else {
-            int bw = 90;
-            int x = width / 2 - (bw * 3 + 8) / 2;
-            playBtn = addRenderableWidget(Button.builder(Component.literal("▶ Смотреть"), b -> play()).bounds(x, by, bw, 20).build());
-            starBtn = addRenderableWidget(Button.builder(Component.literal("☆"), b -> toggleFav()).bounds(x + bw + 4, by, bw, 20).build());
-            deleteBtn = addRenderableWidget(Button.builder(Component.literal("Удалить"), b -> delete()).bounds(x + (bw + 4) * 2, by, bw, 20).build());
+            int bw = 80;
+            int cx = width / 2 - (bw * 2 + 4) / 2;
+            int y = height - 46;
+            if (trashView) {
+                playBtn = btn("↩ Вернуть", cx, y, bw, null, b -> restore());
+                deleteBtn = btn("Удалить", cx + bw + 4, y, bw, null, b -> deleteForever());
+            } else {
+                playBtn = btn("▶ Смотреть", cx, y, bw, null, b -> play());
+                deleteBtn = btn("В корзину", cx + bw + 4, y, bw, null, b -> trashSelected());
+            }
         }
         reload();
         updateButtons();
+        if (!trashView) {
+            ReplayLibrary.purgeTrash(30);
+            ReplayLibrary.startScan(all.stream().map(i -> i.path).toList());
+        }
+    }
+
+    private void switchTrash(boolean on) {
+        trashView = on;
+        selected = null;
+        marked.clear();
+        scroll = 0;
+        serverFilter = null;
+        rebuildWidgets();
     }
 
     private String serverText() {
         String s = serverFilter == null ? "Все серверы" : serverFilter;
-        return font == null ? s : font.plainSubstrByWidth(s, 100);
+        return font == null ? s : font.plainSubstrByWidth(s, 92);
     }
 
     private static String favText() {
-        return favOnly ? "★ Только избранные" : "☆ Все реплеи";
+        return favOnly ? "★ Избранные" : "☆ Все";
     }
 
     private void updateButtons() {
-        boolean has = selected != null;
-        if (playBtn != null) playBtn.active = has && selected.meta != null && !ReplayHandler.isActive();
-        if (renameBtn != null) renameBtn.active = has;
-        if (deleteBtn != null) deleteBtn.active = has;
+        boolean has = selected != null || !marked.isEmpty();
+        boolean one = selected != null && marked.size() <= 1;
+        if (playBtn != null) playBtn.active = trashView ? has : one && selected.meta != null && !ReplayHandler.isActive();
+        if (renameBtn != null) renameBtn.active = one;
+        if (deleteBtn != null) {
+            deleteBtn.active = has;
+            if (!trashView) deleteBtn.setMessage(Component.literal(marked.size() > 1 ? "В корзину (" + marked.size() + ")" : "В корзину"));
+        }
         if (starBtn != null) {
             starBtn.active = has;
-            boolean fav = has && selected.info.favorite;
-            starBtn.setMessage(Component.literal(details() ? (fav ? "★ Избранное" : "☆ В избранное") : (fav ? "★" : "☆")));
+            boolean fav = selected != null && selected.info.favorite;
+            starBtn.setMessage(Component.literal(fav ? "★ Избранное" : "☆ В избранное"));
         }
         if (resumeBtn != null) {
             resumeAt = 0;
-            if (has) {
+            if (one) {
                 try {
-                    resumeAt = ru.pechenkanow.cinereplay.camera.CameraPath.load(selected.path).lastViewMs;
+                    resumeAt = CameraPath.load(selected.path).lastViewMs;
                 } catch (Throwable ignored) {
                 }
             }
-            resumeBtn.active = has && selected.meta != null && resumeAt > 5000 && !ReplayHandler.isActive();
+            resumeBtn.active = one && selected.meta != null && resumeAt > 5000 && !ReplayHandler.isActive();
             resumeBtn.setTooltip(Tooltip.create(Component.literal(resumeAt > 5000
                     ? "Открыть с места, где остановился: " + TimeFmt.format(resumeAt) : "Ещё не смотрел")));
         }
         if (noteBox != null) {
-            noteBox.active = has;
-            noteBox.setValue(has ? selected.info.note : "");
+            noteBox.active = one;
+            noteBox.setValue(one ? selected.info.note : "");
         }
-        if (renameBox != null && !has) {
+        if (renameBox != null && !one) {
             renaming = false;
             renameBox.visible = false;
         }
     }
 
+    private void setStatus(String text, int color) {
+        status = text;
+        statusColor = color;
+        statusUntil = System.currentTimeMillis() + 7000;
+    }
+
     // ------------------------------------------------------------------ действия
 
     private void play() {
-        if (selected == null || selected.meta == null) return;
+        if (trashView) {
+            restore();
+            return;
+        }
+        if (selected == null || selected.meta == null || marked.size() > 1) return;
         ReplayHandler.start(selected.path);
     }
 
     private void toggleFav() {
-        if (selected == null) return;
-        selected.info.favorite = !selected.info.favorite;
-        ReplayLibrary.saveInfo(selected.path, selected.info);
+        List<Item> t = targets();
+        if (t.isEmpty()) return;
+        boolean to = !t.get(0).info.favorite;
+        for (Item it : t) {
+            it.info.favorite = to;
+            ReplayLibrary.saveInfo(it.path, it.info);
+        }
         rebuildRows();
         updateButtons();
     }
 
     private void saveNote() {
-        if (selected == null || noteBox == null) return;
-        selected.info.note = noteBox.getValue().trim();
+        if (selected == null || noteBox == null || !noteBox.active) return;
+        String n = noteBox.getValue().trim();
+        if (n.equals(selected.info.note)) return;
+        selected.info.note = n;
         ReplayLibrary.saveInfo(selected.path, selected.info);
     }
 
     private void startRename() {
-        if (selected == null || renameBox == null) return;
+        if (selected == null || renameBox == null || trashView) return;
         renaming = true;
         renameBox.visible = true;
         renameBox.setValue(selected.title);
@@ -377,12 +481,11 @@ public class ReplayListScreen extends Screen {
         ReplayLibrary.Info info = selected.info;
         info.title = t;
         Path p = selected.path;
-        // Файл тоже переименовываем: дата в начале - чтобы в папке они шли по порядку
         String date = Instant.ofEpochMilli(selected.when).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm"));
         try {
             p = ReplayLibrary.renameFile(selected.path, date + "_" + t);
         } catch (Exception e) {
-            // имя занято или файл открыт - оставим только название в списке
+            setStatus("Имя файла не изменено: " + e.getMessage() + " (название в списке сохранено)", 0xFFFFC060);
         }
         ReplayLibrary.saveInfo(p, info);
         selected.path = p;
@@ -390,19 +493,117 @@ public class ReplayListScreen extends Screen {
         updateButtons();
     }
 
-    private void delete() {
-        if (selected == null) return;
-        Item it = selected;
+    /** В корзину (без подтверждения - можно отменить Ctrl+Z или вернуть из корзины). */
+    private void trashSelected() {
+        List<Item> t = targets();
+        if (t.isEmpty()) return;
+        List<Path> moved = new ArrayList<>();
+        String fail = null;
+        for (Item it : t) {
+            try {
+                moved.add(ReplayLibrary.moveToTrash(it.path));
+            } catch (Exception e) {
+                fail = it.title + ": " + e.getMessage();
+            }
+        }
+        selected = null;
+        marked.clear();
+        reload();
+        updateButtons();
+        undoTrash = moved;
+        if (fail != null) setStatus("Не удалось удалить " + fail, 0xFFFF6060);
+        else setStatus("Перемещено в корзину: " + moved.size() + ".  Ctrl+Z - вернуть", 0xFF9FE79F);
+    }
+
+    private void undo() {
+        if (undoTrash.isEmpty()) return;
+        int n = 0;
+        for (Path p : undoTrash) {
+            try {
+                ReplayLibrary.restoreFromTrash(p);
+                n++;
+            } catch (Exception ignored) {
+            }
+        }
+        undoTrash = List.of();
+        reload();
+        setStatus("Возвращено: " + n, 0xFF9FE79F);
+    }
+
+    private void restore() {
+        List<Item> t = targets();
+        int n = 0;
+        for (Item it : t) {
+            try {
+                ReplayLibrary.restoreFromTrash(it.path);
+                n++;
+            } catch (Exception e) {
+                setStatus("Не удалось вернуть: " + e.getMessage(), 0xFFFF6060);
+            }
+        }
+        selected = null;
+        marked.clear();
+        reload();
+        updateButtons();
+        if (n > 0) setStatus("Возвращено реплеев: " + n, 0xFF9FE79F);
+    }
+
+    private void deleteForever() {
+        List<Item> t = targets();
+        if (t.isEmpty()) return;
+        long size = t.stream().mapToLong(i -> i.size).sum();
         minecraft.setScreen(new ConfirmScreen(ok -> {
             if (ok) {
-                try {
-                    ReplayLibrary.delete(it.path);
-                } catch (Exception ignored) {
+                String fail = null;
+                for (Item it : t) {
+                    try {
+                        ReplayLibrary.delete(it.path);
+                    } catch (Exception e) {
+                        fail = e.getMessage();
+                    }
                 }
+                selected = null;
+                marked.clear();
+                if (fail != null) setStatus("Не удалось удалить: " + fail, 0xFFFF6060);
+                else setStatus("Удалено навсегда: " + t.size() + " (" + TimeFmt.size(size) + ")", 0xFF9FE79F);
+            }
+            minecraft.setScreen(this);
+        }, Component.literal("Удалить навсегда?"),
+                Component.literal(t.size() == 1 ? t.get(0).title + "  (" + TimeFmt.size(size) + ")" : t.size() + " реплеев, " + TimeFmt.size(size))));
+    }
+
+    private void emptyTrash() {
+        if (all.isEmpty()) return;
+        long size = totalSize;
+        int count = all.size();
+        minecraft.setScreen(new ConfirmScreen(ok -> {
+            if (ok) {
+                int n = ReplayLibrary.purgeTrash(0);
+                setStatus("Корзина очищена: " + n + " (" + TimeFmt.size(size) + ")", 0xFF9FE79F);
+            }
+            minecraft.setScreen(this);
+        }, Component.literal("Очистить корзину?"), Component.literal(count + " реплеев, " + TimeFmt.size(size) + " - навсегда")));
+    }
+
+    /** Очистка: короткие и повреждённые реплеи - в корзину. */
+    private void cleanup() {
+        List<Item> junk = all.stream().filter(i -> !i.info.favorite
+                && (i.meta == null || i.meta.durationMs < SHORT_MS)).toList();
+        if (junk.isEmpty()) {
+            setStatus("Мусора нет: коротких и повреждённых реплеев не найдено", 0xFF9FE79F);
+            return;
+        }
+        long size = junk.stream().mapToLong(i -> i.size).sum();
+        minecraft.setScreen(new ConfirmScreen(ok -> {
+            if (ok) {
+                marked.clear();
+                for (Item it : junk) marked.add(it.path);
                 selected = null;
             }
             minecraft.setScreen(this);
-        }, Component.literal("Удалить реплей навсегда?"), Component.literal(it.title + "  (" + TimeFmt.size(it.size) + ")")));
+            if (ok) trashSelected();
+        }, Component.literal("Убрать в корзину " + junk.size() + " реплеев?"),
+                Component.literal("Короче 15 секунд или повреждённые, всего " + TimeFmt.size(size) + ". Избранные не трогаются. Вернуть можно из корзины.")));
     }
 
     // ------------------------------------------------------------------ отрисовка
@@ -414,11 +615,24 @@ public class ReplayListScreen extends Screen {
     }
 
     @Override
+    public void tick() {
+        if (ReplayLibrary.consumeChanged()) {
+            reload();
+            updateButtons();
+            setStatus("Серверы старых реплеев распознаны, файлы переименованы", 0xFF9FE79F);
+        }
+    }
+
+    @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
         super.render(g, mouseX, mouseY, delta);
-        g.drawString(font, "§lМои реплеи", 8, 10, 0xFFFFFFFF, true);
-        String stats = all.size() + " реплеев  •  " + TimeFmt.size(totalSize) + (rows.size() != all.size() ? "" : "");
-        g.drawString(font, stats, 8 + font.width("§lМои реплеи") + 10, 10, 0xFF9AA4B0, false);
+        String head = trashView ? "§l🗑 Корзина" : "§lМои реплеи";
+        g.drawString(font, head, 8, 10, 0xFFFFFFFF, true);
+        String stats = all.size() + " шт.  •  " + TimeFmt.size(totalSize);
+        if (!trashView && trashCount > 0) stats += "   §8(в корзине " + trashCount + ", " + TimeFmt.size(trashSize) + ")";
+        if (!marked.isEmpty()) stats += "   §bвыбрано: " + marked.size();
+        if (ReplayLibrary.isScanning()) stats += "   §eраспознаю серверы старых реплеев " + ReplayLibrary.scanProgress() + "…";
+        g.drawString(font, stats, 8 + font.width(head) + 10, 10, 0xFF9AA4B0, false);
 
         int x1 = listX1(), x2 = listX2(), top = listTop(), bottom = listBottom();
         GuiUtil.panel(g, x1 - 2, top - 2, x2 + 2, bottom + 2);
@@ -442,10 +656,16 @@ public class ReplayListScreen extends Screen {
             g.fill(x2 - 3, barY, x2 - 1, barY + barH, 0x90FFFFFF);
         }
         if (rows.isEmpty()) {
-            g.drawCenteredString(font, all.isEmpty() ? "Реплеев пока нет. Зайди на сервер - запись начнётся сама (или F9)."
-                    : "Ничего не найдено", (x1 + x2) / 2, top + 24, 0xFF909090);
+            String msg = trashView ? "Корзина пуста" : all.isEmpty() ? "Реплеев пока нет. Зайди на сервер - запись начнётся сама (или F9)." : "Ничего не найдено";
+            g.drawCenteredString(font, msg, (x1 + x2) / 2, top + 24, 0xFF909090);
         }
         if (details()) drawDetails(g);
+        if (!status.isEmpty() && System.currentTimeMillis() < statusUntil) {
+            g.drawString(font, font.plainSubstrByWidth(status, width - 20), 10, height - 38, statusColor, true);
+        } else if (!trashView) {
+            g.drawString(font, "Ctrl+клик - выбрать несколько, Shift+клик - диапазон, Ctrl+A - все, Delete - в корзину",
+                    10, height - 38, 0xFF5A6068, false);
+        }
     }
 
     private void drawHeader(GuiGraphics g, String text, int x1, int y, int x2) {
@@ -456,39 +676,52 @@ public class ReplayListScreen extends Screen {
 
     private void drawItem(GuiGraphics g, Item it, int x1, int y, int x2, int mx, int my, int top, int bottom) {
         boolean hover = mx >= x1 && mx < x2 && my >= y && my < y + ROW_H && my >= top && my < bottom;
-        if (it == selected) g.fill(x1, y, x2, y + ROW_H - 2, 0xA0234A78);
+        boolean isMarked = marked.contains(it.path);
+        if (it == selected && !isMarked) g.fill(x1, y, x2, y + ROW_H - 2, 0xA0234A78);
+        else if (isMarked) g.fill(x1, y, x2, y + ROW_H - 2, 0x803A5A3A);
         else if (hover) g.fill(x1, y, x2, y + ROW_H - 2, 0x28FFFFFF);
-        // Обложка
+        if (isMarked) g.fill(x1, y, x1 + 2, y + ROW_H - 2, 0xFF7FD07F);
         int tw = 64, th = 36;
-        int tx = x1 + 3, ty = y + 2;
+        int tx = x1 + 4, ty = y + 2;
         drawThumb(g, it, tx, ty, tw, th);
-        // Тексты
+        if (it.meta != null) {
+            String dur = TimeFmt.format(it.meta.durationMs);
+            int dw = font.width(dur);
+            g.fill(tx + tw - dw - 3, ty + th - 10, tx + tw, ty + th, 0xC0000000);
+            g.drawString(font, dur, tx + tw - dw - 1, ty + th - 9, 0xFFFFFFFF, false);
+        }
         int textX = tx + tw + 8;
         int starW = 14;
         int maxW = x2 - textX - starW - 8;
-        String title = it.title;
-        g.drawString(font, font.plainSubstrByWidth(title, maxW), textX, y + 4, it.meta == null ? 0xFFFF7070 : 0xFFFFFFFF, false);
+        g.drawString(font, font.plainSubstrByWidth(it.title, maxW), textX, y + 4, it.meta == null ? 0xFFFF7070 : 0xFFFFFFFF, false);
         String line2;
         if (it.meta == null) {
             line2 = "§cфайл повреждён: " + it.error;
         } else {
             String t = Instant.ofEpochMilli(it.when).atZone(ZoneId.systemDefault()).format(sortMode <= 1 ? HM : FULL);
-            line2 = "§b" + it.server + "§7  •  " + t + "  •  " + TimeFmt.format(it.meta.durationMs);
+            String srvColor = it.server.equals("неизвестный сервер") || it.server.equals("сервер…") ? "§8" : "§b";
+            line2 = srvColor + it.server + "§7  •  " + t + "  •  " + TimeFmt.size(it.size);
         }
         g.drawString(font, font.plainSubstrByWidth(line2, maxW), textX, y + 15, 0xFFB8C0CC, false);
-        StringBuilder l3 = new StringBuilder(TimeFmt.size(it.size));
+        StringBuilder l3 = new StringBuilder();
         if (it.meta != null) {
-            if (it.meta.playerName != null && !it.meta.playerName.isEmpty()) l3.append("  •  ").append(it.meta.playerName);
+            if (it.meta.playerName != null && !it.meta.playerName.isEmpty()) l3.append(it.meta.playerName);
             if (it.meta.hasVoice) l3.append("  •  §aголос§7");
             if (!it.meta.markers.isEmpty()) l3.append("  •  меток: ").append(it.meta.markers.size());
+            if (it.meta.durationMs < SHORT_MS) l3.append("  •  §6очень короткий§7");
         }
         if (it.path.getFileName().toString().contains("_recovered")) l3.append("  •  §6восстановлен после вылета§7");
+        if (trashView && it.info.trashedAt > 0) {
+            long days = 30 - (System.currentTimeMillis() - it.info.trashedAt) / 86_400_000L;
+            l3.append("  •  §cудалится через ").append(Math.max(0, days)).append(" дн.§7");
+        }
         if (!it.info.note.isEmpty()) l3.append("  •  ✎ ").append(it.info.note);
         g.drawString(font, font.plainSubstrByWidth(l3.toString(), maxW), textX, y + 26, 0xFF7E8894, false);
-        // Звёздочка
-        int sx = x2 - starW - 4;
-        boolean sh = mx >= sx && mx < sx + starW && my >= y + 2 && my < y + 16;
-        g.drawString(font, it.info.favorite ? "★" : "☆", sx + 3, y + 5, it.info.favorite ? 0xFFFFD04A : (sh ? 0xFFFFFFFF : 0x60FFFFFF), false);
+        if (!trashView) {
+            int sx = x2 - starW - 4;
+            boolean sh = mx >= sx && mx < sx + starW && my >= y + 2 && my < y + 16;
+            g.drawString(font, it.info.favorite ? "★" : "☆", sx + 3, y + 5, it.info.favorite ? 0xFFFFD04A : (sh ? 0xFFFFFFFF : 0x60FFFFFF), false);
+        }
     }
 
     private void drawThumb(GuiGraphics g, Item it, int x, int y, int w, int h) {
@@ -497,7 +730,6 @@ public class ReplayListScreen extends Screen {
             g.blit(RenderPipelines.GUI_TEXTURED, tex, x, y, 0, 0, w, h, ReplayLibrary.THUMB_W, ReplayLibrary.THUMB_H,
                     ReplayLibrary.THUMB_W, ReplayLibrary.THUMB_H);
         } else {
-            // Заглушка: цвет от названия сервера, первая буква
             int hash = it.server.hashCode();
             int c = 0xFF000000 | ((0x30 + (hash & 0x3F)) << 16) | ((0x30 + ((hash >> 6) & 0x3F)) << 8) | (0x40 + ((hash >> 12) & 0x3F));
             g.fill(x, y, x + w, y + h, c);
@@ -510,6 +742,15 @@ public class ReplayListScreen extends Screen {
     private void drawDetails(GuiGraphics g) {
         int dx = detX(), dw = 220, top = listTop();
         GuiUtil.panel(g, dx - 4, top - 2, width - 4, listBottom() + 2);
+        if (marked.size() > 1) {
+            List<Item> t = targets();
+            long size = t.stream().mapToLong(i -> i.size).sum();
+            long dur = t.stream().mapToLong(i -> i.meta == null ? 0 : i.meta.durationMs).sum();
+            g.drawCenteredString(font, "§lВыбрано: " + marked.size(), dx + dw / 2, top + 40, 0xFFFFFFFF);
+            g.drawCenteredString(font, TimeFmt.size(size) + "  •  " + TimeFmt.format(dur), dx + dw / 2, top + 54, 0xFFB0B8C0);
+            g.drawCenteredString(font, "Кнопки ниже - для всех выбранных", dx + dw / 2, top + 72, 0xFF707880);
+            return;
+        }
         if (selected == null) {
             g.drawCenteredString(font, "Выбери реплей", dx + dw / 2, top + 60, 0xFF808890);
             g.drawCenteredString(font, "Двойной клик - смотреть", dx + dw / 2, top + 74, 0xFF606870);
@@ -519,9 +760,7 @@ public class ReplayListScreen extends Screen {
         int th = dw * 9 / 16;
         drawThumb(g, it, dx, top + 4, dw, th);
         int y = top + th + 10;
-        if (!renaming) {
-            g.drawString(font, font.plainSubstrByWidth("§l" + it.title, dw), dx, y, 0xFFFFFFFF, false);
-        }
+        if (!renaming) g.drawString(font, font.plainSubstrByWidth("§l" + it.title, dw), dx, y, 0xFFFFFFFF, false);
         y += 14;
         if (it.meta != null) {
             ReplayMeta m = it.meta;
@@ -565,6 +804,10 @@ public class ReplayListScreen extends Screen {
         return y;
     }
 
+    private List<Item> visibleItems() {
+        return rows.stream().filter(r -> r.item != null).map(Row::item).toList();
+    }
+
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         if (super.mouseClicked(event, doubleClick)) return true;
@@ -575,16 +818,36 @@ public class ReplayListScreen extends Screen {
                 Item it = r.item;
                 int y = rowY(it);
                 int sx = listX2() - 18;
-                if (mx >= sx && my < y + 16) {
-                    selected = it;
-                    toggleFav();
+                if (!trashView && mx >= sx && my < y + 16) {
+                    it.info.favorite = !it.info.favorite;
+                    ReplayLibrary.saveInfo(it.path, it.info);
+                    rebuildRows();
+                    updateButtons();
                     return true;
                 }
-                if (doubleClick && it == selected) {
+                if (event.hasControlDown()) {
+                    if (selected != null && marked.isEmpty()) marked.add(selected.path);
+                    if (!marked.remove(it.path)) marked.add(it.path);
+                    selected = it;
+                    updateButtons();
+                    return true;
+                }
+                if (event.hasShiftDown() && selected != null) {
+                    List<Item> vis = visibleItems();
+                    int a = vis.indexOf(selected), b = vis.indexOf(it);
+                    if (a >= 0 && b >= 0) {
+                        marked.clear();
+                        for (int i = Math.min(a, b); i <= Math.max(a, b); i++) marked.add(vis.get(i).path);
+                        updateButtons();
+                        return true;
+                    }
+                }
+                if (doubleClick && it == selected && marked.isEmpty()) {
                     play();
                     return true;
                 }
-                if (selected != it && noteBox != null) saveNote();
+                if (selected != it) saveNote();
+                marked.clear();
                 selected = it;
                 renaming = false;
                 if (renameBox != null) renameBox.visible = false;
@@ -624,19 +887,13 @@ public class ReplayListScreen extends Screen {
                     return true;
                 }
                 case InputConstants.KEY_DELETE -> {
-                    delete();
+                    if (trashView || event.hasShiftDown()) deleteForever();
+                    else trashSelected();
                     return true;
                 }
                 case InputConstants.KEY_F2 -> {
                     startRename();
                     return true;
-                }
-                case InputConstants.KEY_F -> {
-                    if (event.hasControlDown()) {
-                        setFocused(search);
-                        search.setFocused(true);
-                        return true;
-                    }
                 }
                 case InputConstants.KEY_UP, InputConstants.KEY_DOWN -> {
                     moveSelection(key == InputConstants.KEY_DOWN ? 1 : -1);
@@ -645,15 +902,34 @@ public class ReplayListScreen extends Screen {
                 default -> {
                 }
             }
+            if (event.hasControlDown()) {
+                if (key == InputConstants.KEY_F) {
+                    setFocused(search);
+                    search.setFocused(true);
+                    return true;
+                }
+                if (key == InputConstants.KEY_A) {
+                    marked.clear();
+                    for (Item it : visibleItems()) marked.add(it.path);
+                    updateButtons();
+                    return true;
+                }
+                if (key == InputConstants.KEY_Z) {
+                    undo();
+                    return true;
+                }
+            }
         }
         return super.keyPressed(event);
     }
 
     private void moveSelection(int dir) {
-        List<Item> items = rows.stream().filter(r -> r.item != null).map(Row::item).toList();
+        List<Item> items = visibleItems();
         if (items.isEmpty()) return;
         int i = selected == null ? -1 : items.indexOf(selected);
         i = Mth.clamp(i + dir, 0, items.size() - 1);
+        saveNote();
+        marked.clear();
         selected = items.get(i);
         updateButtons();
         int y = rowY(selected);
@@ -678,6 +954,7 @@ public class ReplayListScreen extends Screen {
 
     @Override
     public void onClose() {
+        trashView = false;
         minecraft.setScreen(parent);
     }
 }

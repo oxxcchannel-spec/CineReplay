@@ -123,8 +123,9 @@ public final class ReplayHandler {
             CineReplay.LOGGER.warn("Нельзя открыть реплей, находясь в мире");
             return;
         }
+        ReplayFile f = null;
         try {
-            ReplayFile f = new ReplayFile(replayPath);
+            f = new ReplayFile(replayPath);
             if (f.meta().protocolVersion != 0 && f.meta().protocolVersion != net.minecraft.SharedConstants.getProtocolVersion()) {
                 CineReplay.LOGGER.warn("Реплей записан на другой версии протокола ({}), возможны ошибки", f.meta().protocolVersion);
             }
@@ -133,8 +134,30 @@ public final class ReplayHandler {
             INSTANCE.connect();
         } catch (Exception e) {
             CineReplay.LOGGER.error("Не удалось открыть реплей", e);
+            if (INSTANCE != null) {
+                try {
+                    INSTANCE.closeConnection();
+                } catch (Throwable ignored) {
+                }
+            }
             INSTANCE = null;
-            mc.setScreen(new GenericMessageScreen(Component.translatable("cinereplay.msg.open_failed", String.valueOf(e.getMessage()))));
+            // Закрываем файл сразу, иначе Windows не даст его удалить / переименовать
+            if (f != null) {
+                try {
+                    f.close();
+                } catch (Exception ignored) {
+                }
+            }
+            try {
+                if (mc.getConnection() == null && mc.level == null) {
+                    ((MinecraftAccessor) mc).cinereplay$setPendingConnection(null);
+                }
+            } catch (Throwable ignored) {
+            }
+            mc.setScreen(new net.minecraft.client.gui.screens.AlertScreen(
+                    () -> mc.setScreen(new ReplayListScreen(new TitleScreen())),
+                    Component.literal("Не удалось открыть реплей"),
+                    Component.literal(String.valueOf(e.getMessage()))));
         }
     }
 
@@ -173,7 +196,8 @@ public final class ReplayHandler {
         }, new LevelLoadTracker(), null);
         connection.setupInboundProtocol(LoginProtocols.CLIENTBOUND, login);
         ((MinecraftAccessor) mc).cinereplay$setPendingConnection(connection);
-        mc.setScreen(new GenericMessageScreen(Component.translatable("cinereplay.msg.loading", meta.serverName)));
+        mc.setScreen(new GenericMessageScreen(Component.translatable("cinereplay.msg.loading",
+                ReplayLibrary.displayServer(file.path(), meta))));
 
         handle(new ClientboundLoginFinishedPacket(cameraProfile));
         // Конфигурация и стартовые пакеты (время 0) - сразу
