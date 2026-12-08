@@ -150,7 +150,7 @@ public final class ReplayHud {
 
         // Текст
         String state = h.isPaused() ? "❚❚" : "▶";
-        String speed = String.format("%.2fx", h.speed());
+        String speed = ru.pechenkanow.cinereplay.util.TimeFmt.speed(h.speed());
         String mode;
         if (h.isPathPlayback()) mode = "камера: траектория";
         else if (mc.getCameraEntity() != mc.player) mode = "камера: глаза сущности";

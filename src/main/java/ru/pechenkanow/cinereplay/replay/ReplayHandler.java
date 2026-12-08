@@ -479,7 +479,7 @@ public final class ReplayHandler {
         }
         mc.level.tickRateManager().setFrozen(frozen);
         if (!frozen) {
-            currentTime += 50;
+            currentTime += msPerTick();
             if (ended && currentTime >= meta.durationMs) {
                 currentTime = Math.max(meta.durationMs, 0);
                 if (!rendering) paused = true;
@@ -674,12 +674,24 @@ public final class ReplayHandler {
     public double exactTime() {
         if (paused) return currentTime;
         float partial = Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(true);
-        return currentTime - 50 + partial * 50.0;
+        double mpt = msPerTick();
+        return currentTime - mpt + partial * mpt;
+    }
+
+    /**
+     * Выше этой скорости игра не успевает делать тики чаще (8x = 160 тиков в секунду),
+     * поэтому дальше ускоряем, проматывая за один тик больше времени реплея.
+     */
+    public static final float MAX_TICK_SPEED = 8f;
+
+    /** Сколько миллисекунд реплея проходит за один тик. */
+    public long msPerTick() {
+        return Math.round(50.0 * Math.max(1f, speed / MAX_TICK_SPEED));
     }
 
     /** Миллисекунд на тик (для миксина Minecraft.getTickTargetMillis). */
     public float tickTargetMillis() {
-        return 50.0f / Math.max(0.01f, speed);
+        return 50.0f / Math.max(0.01f, Math.min(speed, MAX_TICK_SPEED));
     }
 
     // =================================================================== управление
@@ -713,7 +725,7 @@ public final class ReplayHandler {
     }
 
     public void setSpeed(float s) {
-        this.speed = Math.max(0.05f, Math.min(20f, s));
+        this.speed = Math.max(0.02f, Math.min(128f, s));
     }
 
     public boolean isSeeking() {

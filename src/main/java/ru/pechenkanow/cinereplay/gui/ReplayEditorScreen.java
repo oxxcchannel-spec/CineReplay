@@ -511,7 +511,7 @@ public class ReplayEditorScreen extends Screen {
         updateLabels();
     }
 
-    private static final float[] SPEEDS = {0.05f, 0.1f, 0.25f, 0.5f, 0.75f, 1f, 1.5f, 2f, 4f, 8f, 16f};
+    private static final float[] SPEEDS = {0.02f, 0.05f, 0.1f, 0.25f, 0.5f, 0.75f, 1f, 1.5f, 2f, 3f, 4f, 6f, 8f, 12f, 16f, 24f, 32f, 48f, 64f, 96f, 128f};
 
     public static float nextSpeed(float s) {
         for (float v : SPEEDS) if (v > s + 0.001f) return v;
@@ -527,7 +527,7 @@ public class ReplayEditorScreen extends Screen {
         ReplayHandler h = h();
         if (h == null) return;
         playBtn.setMessage(Component.literal(h.isPaused() ? "▶" : "❚❚"));
-        speedLabel.setMessage(Component.literal(String.format("%.2fx", h.speed())));
+        speedLabel.setMessage(Component.literal(ru.pechenkanow.cinereplay.util.TimeFmt.speed(h.speed())));
         pathBtn.setMessage(Component.literal(h.isPathPlayback() ? "■ Стоп" : "▶ Путь"));
         pathBtn.active = h.path().size() >= 2;
         if (modeBtn != null) {
@@ -818,7 +818,7 @@ public class ReplayEditorScreen extends Screen {
         g.fill(bx1, sy, Math.max(bx1 + 6, bx2), sy + 4, 0xFF5A5A70);
     }
 
-    private static final double SP_MIN = 0.05, SP_MAX = 16;
+    private static final double SP_MIN = 0.05, SP_MAX = 64;
 
     private int speedY(float sp) {
         double f = Math.log(Math.max(SP_MIN, Math.min(SP_MAX, sp)) / SP_MIN) / Math.log(SP_MAX / SP_MIN);
@@ -830,7 +830,7 @@ public class ReplayEditorScreen extends Screen {
         f = Math.max(0, Math.min(1, f));
         double v = SP_MIN * Math.pow(SP_MAX / SP_MIN, f);
         // прилипание к "круглым" значениям
-        float[] nice = {0.05f, 0.1f, 0.25f, 0.5f, 0.75f, 1f, 1.5f, 2f, 4f, 8f, 16f};
+        float[] nice = {0.05f, 0.1f, 0.25f, 0.5f, 0.75f, 1f, 1.5f, 2f, 4f, 8f, 16f, 32f, 64f};
         for (float n : nice) if (Math.abs(Math.log(v / n)) < 0.08) return n;
         return (float) v;
     }
@@ -981,7 +981,7 @@ public class ReplayEditorScreen extends Screen {
             h.path().sort();
             h.path().save(h.file().path());
         }));
-        items.add(new MenuItem("Точка скорости сюда (" + String.format("%.2fx", h.speed()) + ")", () -> addSpeedKey(t, h.speed())));
+        items.add(new MenuItem("Точка скорости сюда (" + ru.pechenkanow.cinereplay.util.TimeFmt.speed(h.speed()) + ")", () -> addSpeedKey(t, h.speed())));
         items.add(new MenuItem("Дорожка скорости: " + (h.path().speedTrackEnabled ? "вкл" : "выкл"), () -> {
             h.path().speedTrackEnabled = !h.path().speedTrackEnabled;
             if (!h.path().speedTrackEnabled) h.setSpeed(1f);
@@ -1024,7 +1024,7 @@ public class ReplayEditorScreen extends Screen {
         ReplayHandler h = h();
         List<MenuItem> items = new ArrayList<>();
         items.add(new MenuItem(String.format("Скорость %.2fx  в %s", k.speed, TimeFmt.formatPrecise(k.timeMs)), null));
-        for (float v : new float[]{0.1f, 0.25f, 0.5f, 1f, 2f, 4f, 8f}) {
+        for (float v : new float[]{0.1f, 0.25f, 0.5f, 1f, 2f, 4f, 8f, 16f, 32f, 64f}) {
             items.add(new MenuItem((Math.abs(k.speed - v) < 0.001 ? "  ● " : "  ○ ") + v + "x", () -> {
                 h.path().pushUndo();
                 k.speed = v;

@@ -208,7 +208,7 @@ public final class VideoRenderer {
         }
         ReplayHandler h = ReplayHandler.get();
         float speed = h != null ? h.speed() : settings.speed;
-        float perFrame = 20f * speed / settings.fps;
+        float perFrame = 20f * Math.min(speed, ReplayHandler.MAX_TICK_SPEED) / settings.fps; // дальше - через msPerTick
         tickResidual += perFrame;
         int ticks = (int) tickResidual;
         tickResidual -= ticks;

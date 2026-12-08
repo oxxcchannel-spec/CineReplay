@@ -17,7 +17,7 @@ import ru.pechenkanow.cinereplay.util.TimeFmt;
  */
 public class RenderSettingsScreen extends Screen {
     private static final int[] FPS = {24, 30, 60, 120};
-    private static final float[] SPEEDS = {0.25f, 0.5f, 1f, 2f, 4f, 8f};
+    private static final float[] SPEEDS = {0.1f, 0.25f, 0.5f, 1f, 2f, 4f, 8f, 16f, 32f, 64f};
     private final Screen parent;
     private EditBox startBox, endBox, nameBox;
     private int fps;
