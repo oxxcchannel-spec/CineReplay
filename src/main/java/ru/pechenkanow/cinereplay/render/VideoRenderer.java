@@ -83,6 +83,7 @@ public final class VideoRenderer {
     private VoiceMixer mixer;
     private boolean cancelled;
     private int warmupFrames;
+    private Object lastLevel;
     private ByteBuffer frameBuf;
     private long renderStartNanos;
 
@@ -239,6 +240,21 @@ public final class VideoRenderer {
             chat(Component.translatable("cinereplay.render.failed", failReason + " (см. cinereplay/renders/ffmpeg_log.txt)"));
             cancel();
             return;
+        }
+        // Смена измерения (портал в Незер/Энд): новый мир пустой - ждём прогрузки, кадры не пишем,
+        // время реплея не идёт. Экран загрузки сразу закрываем, чтобы он не попал в видео.
+        if (mc.screen instanceof net.minecraft.client.gui.screens.LevelLoadingScreen) {
+            mc.setScreen(null);
+            if (warmupFrames < 60) warmupFrames = 600;
+            return;
+        }
+        if (mc.level != lastLevel) {
+            boolean changed = lastLevel != null;
+            lastLevel = mc.level;
+            if (changed) {
+                warmupFrames = 600;
+                return;
+            }
         }
         if (warmupFrames > 0) {
             warmupFrames--;

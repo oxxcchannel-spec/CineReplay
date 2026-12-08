@@ -116,6 +116,7 @@ public class CameraPath {
 
     /** Добавляет кадр (заменяя кадр почти в то же время). */
     public void add(CameraKeyframe kf) {
+        if (kf.dimension == null) kf.dimension = currentDimension();
         keyframes.removeIf(k -> Math.abs(k.timeMs - kf.timeMs) < 25);
         keyframes.add(kf);
         sort();
@@ -352,8 +353,49 @@ public class CameraPath {
      * Состояние камеры в момент t (мс).
      * Возвращает {x, y, z, yaw, pitch, roll, fov} или null, если кадров нет.
      */
+    /** Текущее измерение ("overworld", "the_nether", ...), null - мира нет. */
+    public static String currentDimension() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc.level == null ? null : mc.level.dimension().identifier().getPath();
+    }
+
+    private List<CameraKeyframe> dimCache;
+    private String dimCacheKey;
+    private int dimCacheSize = -1;
+    private long dimCacheFp;
+
+    /**
+     * Кадры текущего измерения. В Незере координаты другие (1 к 8), поэтому кадры, поставленные
+     * в обычном мире, там не используются - у каждого измерения своя траектория.
+     */
+    public List<CameraKeyframe> keyframesHere() {
+        String dim = currentDimension();
+        boolean mixed = false;
+        String first = null;
+        for (CameraKeyframe k : keyframes) {
+            if (k.dimension == null) continue;
+            if (first == null) first = k.dimension;
+            else if (!first.equals(k.dimension)) {
+                mixed = true;
+                break;
+            }
+        }
+        if (dim == null || (!mixed && (first == null || first.equals(dim)))) return keyframes;
+        long fp = 0;
+        for (CameraKeyframe k : keyframes) fp = fp * 31 + k.timeMs + (k.dimension == null ? 0 : k.dimension.hashCode());
+        if (dimCache != null && dim.equals(dimCacheKey) && dimCacheSize == keyframes.size() && dimCacheFp == fp) return dimCache;
+        List<CameraKeyframe> out = new ArrayList<>();
+        for (CameraKeyframe k : keyframes) if (k.dimension == null || k.dimension.equals(dim)) out.add(k);
+        dimCache = out;
+        dimCacheKey = dim;
+        dimCacheSize = keyframes.size();
+        dimCacheFp = fp;
+        return out;
+    }
+
     public double[] sample(double t) {
         float partial = Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(false);
+        List<CameraKeyframe> keyframes = keyframesHere();
         int n = keyframes.size();
         if (n == 0) return null;
         if (n == 1 || t <= keyframes.get(0).timeMs) return resolved(keyframes.get(0), partial);

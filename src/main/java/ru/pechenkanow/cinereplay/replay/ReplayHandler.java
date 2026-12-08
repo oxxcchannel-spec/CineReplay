@@ -391,9 +391,15 @@ public final class ReplayHandler {
         this.snapCameraOnTeleport = true;
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null && mc.getCameraEntity() != mc.player) {
+            // Смотрели глазами записавшего - после перехода в другое измерение вернёмся к нему
+            Entity cam = mc.getCameraEntity();
+            if (cam != null && cam.getId() == recordedPlayerId) respectateTicks = 100;
             mc.setCameraEntity(mc.player);
         }
     }
+
+    /** Сколько тиков ещё пытаться снова смотреть глазами записавшего после смены измерения. */
+    private int respectateTicks;
 
     void onRecordedTeleport(Vec3 pos, float yaw, float pitch) {
         if (snapCameraOnTeleport && !restarting) {
@@ -445,6 +451,14 @@ public final class ReplayHandler {
             }
         }
         processUntil(currentTime);
+        if (respectateTicks > 0) {
+            respectateTicks--;
+            Entity rp = mc.level.getEntity(recordedPlayerId);
+            if (rp != null && rp != mc.player) {
+                mc.setCameraEntity(rp);
+                respectateTicks = 0;
+            }
+        }
         if (snapAfterSeek > 0) {
             snapEntities(mc);
             snapAfterSeek--;
@@ -730,9 +744,31 @@ public final class ReplayHandler {
         fullRestart(t);
     }
 
+    /**
+     * Перемотка перенесла в другое измерение (Незер/Энд/обычный мир): старые координаты камеры там
+     * бессмысленны - ставим камеру рядом с записавшим игроком (или пересчитываем 1:8 для Незера).
+     */
+    private void fixCameraDimension(String oldDim, float yaw, float pitch) {
+        String now = CameraPath.currentDimension();
+        if (oldDim == null || now == null || oldDim.equals(now)) return;
+        Minecraft mc = Minecraft.getInstance();
+        Entity rp = mc.level != null ? mc.level.getEntity(recordedPlayerId) : null;
+        if (rp != null && rp != mc.player) {
+            var look = rp.getLookAngle();
+            camera.teleport(rp.getX() - look.x * 3, rp.getY() + 1.5, rp.getZ() - look.z * 3, rp.getYRot(), 20f);
+            return;
+        }
+        double f = 1;
+        if (oldDim.equals("overworld") && now.equals("the_nether")) f = 1 / 8.0;
+        else if (oldDim.equals("the_nether") && now.equals("overworld")) f = 8;
+        camera.teleport(camera.x() * f, Math.max(camera.y(), 70), camera.z() * f, yaw, pitch);
+        snapCameraOnTeleport = true; // а когда придёт позиция игрока - встанем к нему
+    }
+
     /** Сбросить мир на месте и применить снимок, затем домотать до t. */
     private void restoreSnapshot(ReplaySnapshots.Snapshot snap, long t) throws Exception {
         Minecraft mc = Minecraft.getInstance();
+        String oldDim = CameraPath.currentDimension();
         ClientPacketListener cpl = (ClientPacketListener) connection.getPacketListener();
         List<ReplayFile.Entry> entries = snap.entries();
         float yaw = mc.player != null ? mc.player.getYRot() : 0, pitch = mc.player != null ? mc.player.getXRot() : 0;
@@ -776,6 +812,7 @@ public final class ReplayHandler {
                 Entity again = mc.level.getEntity(camTargetId);
                 mc.setCameraEntity(again != null ? again : mc.player);
             }
+            fixCameraDimension(oldDim, yaw, pitch);
         }
         voice.seek(t);
     }
@@ -815,6 +852,7 @@ public final class ReplayHandler {
         float roll = camera.roll(), fov = camera.fov();
         boolean wasPaused = paused;
         boolean hadCamera = camera.isInitialized();
+        String oldDim = CameraPath.currentDimension();
         restarting = true;
         seeking = true;
         try {
@@ -834,6 +872,7 @@ public final class ReplayHandler {
             camera.teleport(cx, cy, cz, yaw, pitch);
             camera.setRoll(roll);
             camera.setFov(fov);
+            fixCameraDimension(oldDim, yaw, pitch);
         }
         snapCameraOnTeleport = false;
         paused = wasPaused;

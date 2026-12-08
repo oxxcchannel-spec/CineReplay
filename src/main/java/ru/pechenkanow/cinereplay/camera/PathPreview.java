@@ -24,14 +24,14 @@ public final class PathPreview {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || path.isEmpty()) return;
         double eye = mc.player.getEyeHeight();
-        List<CameraKeyframe> kfs = path.keyframes();
+        List<CameraKeyframe> kfs = path.keyframesHere();
         try {
             // Линия пути
             if (kfs.size() >= 2) {
                 long start = path.startTime(), end = path.endTime();
                 // Точки линии считаем один раз и берём из кэша, пока траектория не изменилась
                 boolean dynamic = path.hasAttached();
-                long fp = path.fingerprint() ^ Double.doubleToLongBits(eye);
+                long fp = path.fingerprint() ^ Double.doubleToLongBits(eye) ^ (31L * java.util.Objects.hashCode(CameraPath.currentDimension()));
                 if (dynamic || cachePts == null || fp != cacheFp || cachePath != path) {
                     int steps = (int) Mth.clamp((end - start) / 50, 16, 600);
                     Vec3[] pts = new Vec3[steps + 1];

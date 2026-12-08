@@ -19,6 +19,8 @@ public class CameraKeyframe {
     public String lookAt;
     /** Позиция задана относительно цели lookAt (камера "едет" вместе с целью). */
     public boolean attached;
+    /** Измерение, в котором поставлен кадр (overworld / the_nether / ...). null - старые кадры, любое. */
+    public String dimension;
     /** Где была цель, когда кадр привязали (на случай, если цель потом не найдётся). */
     public double anchorX, anchorY, anchorZ;
     public boolean hasAnchor;
@@ -103,6 +105,7 @@ public class CameraKeyframe {
         k.by2 = by2;
         k.lookAt = lookAt;
         k.attached = attached;
+        k.dimension = dimension;
         k.anchorX = anchorX;
         k.anchorY = anchorY;
         k.anchorZ = anchorZ;
