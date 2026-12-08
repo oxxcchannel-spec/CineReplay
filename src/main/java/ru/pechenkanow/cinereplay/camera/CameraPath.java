@@ -269,6 +269,44 @@ public class CameraPath {
         k.z -= tp.z;
     }
 
+    /**
+     * Новый кадр продолжает привязку соседнего: если предыдущий кадр привязан к цели, новый
+     * тоже станет смещением от неё (иначе камера между ними "уплывает" от игрока).
+     */
+    public void inheritAttachment(CameraKeyframe kf) {
+        if (kf.attached) return;
+        CameraKeyframe prev = null, next = null;
+        for (CameraKeyframe k : keyframes) {
+            if (k == kf) continue;
+            if (k.timeMs <= kf.timeMs) prev = k;
+            else if (next == null) next = k;
+        }
+        CameraKeyframe src = prev != null ? prev : next;
+        if (src == null || !src.attached || src.lookAt == null) return;
+        Entity e = findEntity(src.lookAt);
+        if (e == null) return;
+        attach(kf, e);
+    }
+
+    /** Сделать у всех кадров такую же привязку, как у этого (камера на всём пути держится так же относительно цели). */
+    public void applyAttachmentToAll(CameraKeyframe src) {
+        if (!src.attached || src.lookAt == null) return;
+        for (CameraKeyframe k : keyframes) {
+            if (k == src) continue;
+            k.attached = true;
+            k.lookAt = src.lookAt;
+            k.x = src.x;
+            k.y = src.y;
+            k.z = src.z;
+            k.anchorX = src.anchorX;
+            k.anchorY = src.anchorY;
+            k.anchorZ = src.anchorZ;
+            k.hasAnchor = src.hasAnchor;
+            k.yaw = src.yaw;
+            k.pitch = src.pitch;
+        }
+    }
+
     /** Записать в кадр мировую позицию с учётом привязки (для привязанного - как смещение от цели сейчас). */
     public static void setWorldPos(CameraKeyframe k, double x, double y, double z) {
         if (k.attached && k.lookAt != null) {

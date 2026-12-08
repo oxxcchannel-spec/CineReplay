@@ -551,6 +551,7 @@ public class ReplayEditorScreen extends Screen {
                 h.camera().roll(), h.camera().effectiveFov());
         h.path().pushUndo();
         h.path().add(kf);
+        h.path().inheritAttachment(kf);
         h.setSelectedKeyframe(kf);
         h.path().save(h.file().path());
     }
@@ -931,6 +932,13 @@ public class ReplayEditorScreen extends Screen {
                 }
                 h.path().save(h.file().path());
             }));
+            if (k.attached && h.path().size() > 1) {
+                items.add(new MenuItem("Эту привязку - всем кадрам", () -> {
+                    h.path().pushUndo();
+                    h.path().applyAttachmentToAll(k);
+                    h.path().save(h.file().path());
+                }));
+            }
         } else {
             items.add(new MenuItem("Слежка: выбери цель в панели камеры", null));
         }

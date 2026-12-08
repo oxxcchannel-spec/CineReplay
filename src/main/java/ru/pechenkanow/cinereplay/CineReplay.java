@@ -132,8 +132,10 @@ public class CineReplay implements ClientModInitializer {
             if (pressed(CineKeys.OPEN_EDITOR)) mc.setScreen(new ReplayEditorScreen());
             if (pressed(CineKeys.ADD_KEYFRAME) && mc.player != null) {
                 var p = mc.player;
-                h.path().add(new CameraKeyframe(h.time(), p.getX(), p.getY(), p.getZ(), p.getYRot(), p.getXRot(),
-                        h.camera().roll(), h.camera().effectiveFov()));
+                CameraKeyframe nk = new CameraKeyframe(h.time(), p.getX(), p.getY(), p.getZ(), p.getYRot(), p.getXRot(),
+                        h.camera().roll(), h.camera().effectiveFov());
+                h.path().add(nk);
+                h.path().inheritAttachment(nk);
                 h.path().save(h.file().path());
                 mc.gui.setOverlayMessage(Component.translatable("cinereplay.msg.kf_added", h.path().size()), false);
             }
