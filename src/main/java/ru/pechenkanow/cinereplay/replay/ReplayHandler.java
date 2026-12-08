@@ -387,9 +387,31 @@ public final class ReplayHandler {
         this.snapCameraOnTeleport = true;
     }
 
+    /** Ресурспаки, уже применённые в этом реплее (повторная загрузка = долгая перезагрузка ресурсов). */
+    private final java.util.Set<java.util.UUID> appliedPacks = new java.util.HashSet<>();
+
+    boolean firstTimePack(java.util.UUID id) {
+        return appliedPacks.add(id);
+    }
+
+    // Что сохранить при смене измерения (новый мир = новый игрок-камера и экран загрузки)
+    private float respawnYaw, respawnPitch, respawnFlySpeed = -1;
+    private net.minecraft.client.gui.screens.Screen screenBeforeLoading;
+    private Object playerBeforeRespawn;
+
     void onRecordedRespawn() {
-        this.snapCameraOnTeleport = true;
         Minecraft mc = Minecraft.getInstance();
+        // Камера следит за целью (облёт/слежка) - цель найдётся снова, телепорт не нужен
+        this.snapCameraOnTeleport = camera.mode() == ReplayCamera.Mode.FREE && !camera.isFollowingPath();
+        if (mc.player != null) {
+            respawnYaw = mc.player.getYRot();
+            respawnPitch = mc.player.getXRot();
+            respawnFlySpeed = mc.player.getAbilities().getFlyingSpeed();
+            playerBeforeRespawn = mc.player;
+        }
+        if (mc.screen != null && !(mc.screen instanceof net.minecraft.client.gui.screens.LevelLoadingScreen)) {
+            screenBeforeLoading = mc.screen;
+        }
         if (mc.player != null && mc.getCameraEntity() != mc.player) {
             // Смотрели глазами записавшего - после перехода в другое измерение вернёмся к нему
             Entity cam = mc.getCameraEntity();
@@ -429,12 +451,25 @@ public final class ReplayHandler {
         // (иначе при отсутствии пакета "начало загрузки" ванилла ждёт до 30 секунд).
         if (mc.screen instanceof net.minecraft.client.gui.screens.LevelLoadingScreen && mc.player != null) {
             if (loadingScreenSince == 0) loadingScreenSince = System.currentTimeMillis();
-            else if (System.currentTimeMillis() - loadingScreenSince > 350) {
-                mc.setScreen(null);
+            else if (System.currentTimeMillis() - loadingScreenSince > 100) {
+                // Возвращаем редактор (или другой экран), который был открыт до перехода
+                var back = screenBeforeLoading;
+                screenBeforeLoading = null;
+                mc.setScreen(back);
                 loadingScreenSince = 0;
             }
         } else {
             loadingScreenSince = 0;
+            screenBeforeLoading = null;
+        }
+        // Новый игрок-камера после смены измерения: вернуть взгляд и скорость полёта
+        if (playerBeforeRespawn != null && mc.player != null && mc.player != playerBeforeRespawn) {
+            playerBeforeRespawn = null;
+            mc.player.setYRot(respawnYaw);
+            mc.player.setXRot(respawnPitch);
+            mc.player.yRotO = respawnYaw;
+            mc.player.xRotO = respawnPitch;
+            if (respawnFlySpeed > 0) mc.player.getAbilities().setFlyingSpeed(respawnFlySpeed);
         }
         boolean frozen = paused && !rendering;
         // Дорожка скорости (замедления/ускорения) - работает при воспроизведении
@@ -713,6 +748,11 @@ public final class ReplayHandler {
      */
     public void seek(long t) {
         snapAfterSeek = 3;
+        {
+            var scr = Minecraft.getInstance().screen;
+            if (scr != null && !(scr instanceof net.minecraft.client.gui.screens.LevelLoadingScreen)
+                    && !(scr instanceof GenericMessageScreen)) screenBeforeLoading = scr;
+        }
         t = Math.max(0, Math.min(t, duration()));
         Minecraft mc = Minecraft.getInstance();
         if (connection == null) return;

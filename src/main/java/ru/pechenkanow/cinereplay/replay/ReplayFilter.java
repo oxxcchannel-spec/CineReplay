@@ -32,9 +32,10 @@ public final class ReplayFilter {
                 || p instanceof ClientboundCodeOfConductPacket) {
             return null;
         }
-        if (p instanceof ClientboundResourcePackPushPacket) {
+        if (p instanceof ClientboundResourcePackPushPacket rp) {
             handler.onResourcePack();
             if (!CineConfig.get().replayServerResourcePacks) return null;
+            if (!handler.firstTimePack(rp.id())) return null; // уже загружен - не перезагружать ресурсы (лаг)
         }
         if (p instanceof ClientboundCustomPayloadPacket cp && isDroppedPayload(cp)) return null;
         return p;
@@ -132,7 +133,10 @@ public final class ReplayFilter {
                 || p instanceof ClientboundShowDialogPacket || p instanceof ClientboundClearDialogPacket) {
             return null;
         }
-        if (p instanceof ClientboundResourcePackPushPacket && !CineConfig.get().replayServerResourcePacks) return null;
+        if (p instanceof ClientboundResourcePackPushPacket rp) {
+            if (!CineConfig.get().replayServerResourcePacks) return null;
+            if (!handler.firstTimePack(rp.id())) return null;
+        }
         if (p instanceof ClientboundCustomPayloadPacket cp && isDroppedPayload(cp)) return null;
         if (!CineConfig.get().replayShowChat && (p instanceof ClientboundPlayerChatPacket
                 || p instanceof ClientboundSystemChatPacket || p instanceof ClientboundDisguisedChatPacket)) {
